@@ -1,0 +1,15 @@
+{
+  "name": "pulsegram-messenger",
+  "version": "1.0.0",
+  "description": "Полноценный мессенджер в стиле Telegram с чатами, каналами, рилсами, подарками и WebRTC-звонками",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5",
+    "uuid": "^9.0.1"
+  }
+}

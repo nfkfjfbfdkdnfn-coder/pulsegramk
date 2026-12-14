@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PulseGram — Настоящий мессенджер</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-app: #0e1621; --bg-sidebar: #17212b; --bg-panel: #17212b;
+      --bg-active: #2b5278; --bg-msg-in: #182533; --bg-msg-out: #2b5278;
+      --bg-input: #242f3d; --border-subtle: rgba(255, 255, 255, 0.08);
+      --text-primary: #f5f5f5; --text-secondary: #8e9fad;
+      --accent: #5288c1; --accent-bright: #64b5f6;
+      --chat-wallpaper: radial-gradient(circle at 20% 20%, rgba(43, 82, 120, 0.25) 0%, transparent 50%), #0e1621;
+    }
+    [data-theme="light"] {
+      --bg-app: #e7ebf0; --bg-sidebar: #ffffff; --bg-panel: #ffffff;
+      --bg-active: #3390ec; --bg-msg-in: #ffffff; --bg-msg-out: #eeffde;
+      --bg-input: #f4f4f5; --border-subtle: rgba(0, 0, 0, 0.08);
+      --text-primary: #111827; --text-secondary: #6b7280;
+      --accent: #3390ec; --accent-bright: #2563eb;
+      --chat-wallpaper: linear-gradient(135deg, #d4e4bc 0%, #9ec8a8 50%, #7eb2dd 100%);
+    }
+    * { box-sizing: border-box; font-family: 'Inter', sans-serif; }
+    body { margin: 0; background: var(--bg-app); color: var(--text-primary); overflow: hidden; height: 100dvh; }
+    .story-ring { background: linear-gradient(135deg, #3b82f6, #a855f7, #ec4899); padding: 2.5px; border-radius: 9999px; }
+    .premium-gradient { background: linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #ec4899 100%); }
+    .gift-card-bg { background: linear-gradient(145deg, rgba(99,102,241,0.28), rgba(236,72,153,0.24)); border: 1px solid rgba(255,255,255,0.16); }
+    .chat-bg { background: var(--chat-wallpaper); }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+  </style>
+</head>
+<body>
+  <!-- AUTH SCREEN -->
+  <div id="auth-screen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0e1621]">
+    <div class="w-full max-w-md rounded-3xl p-6 sm:p-8 bg-[#17212b] border border-white/10 shadow-2xl space-y-5">
+      <div class="text-center">
+        <div class="w-16 h-16 mx-auto rounded-2xl premium-gradient flex items-center justify-center text-3xl shadow-lg mb-3">✈️</div>
+        <h1 class="text-2xl font-bold text-white">PulseGram</h1>
+        <p class="text-xs text-[#8e9fad] mt-1">Реальный мессенджер для общения с друзьями</p>
+      </div>
+
+      <div class="flex rounded-xl p-1 bg-[#242f3d] text-xs font-semibold">
+        <button id="tab-login" onclick="setAuthMode('login')" class="flex-1 py-2 rounded-lg bg-[#2b5278] text-white transition">Вход</button>
+        <button id="tab-reg" onclick="setAuthMode('register')" class="flex-1 py-2 rounded-lg text-[#8e9fad] transition">Регистрация</button>
+      </div>
+
+      <div id="auth-error" class="hidden p-2.5 rounded-xl bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs text-center"></div>
+
+      <div class="space-y-3">
+        <div id="reg-name-wrap" class="hidden space-y-3">
+          <input id="auth-name" type="text" placeholder="Ваше имя (например: Артём)" class="w-full px-4 py-3 rounded-xl bg-[#242f3d] text-sm text-white outline-none" />
+          <div class="flex items-center gap-2">
+            <span class="text-xs text-[#8e9fad]">Аватар:</span>
+            <div id="auth-avatars" class="flex gap-1.5 flex-wrap">
+              ${['😎','🦊','🐱','🚀','⚡','🎮','🎨','🎧'].map((e, i) => `<button type="button" onclick="pickAuthAvatar('${e}', this)" class="auth-av w-8 h-8 rounded-lg bg-white/10 text-lg ${i===0?'ring-2 ring-sky-400':''}">${e}</button>`).join('')}
+            </div>
+          </div>
+        </div>
+        <input id="auth-username" type="text" placeholder="@username" class="w-full px-4 py-3 rounded-xl bg-[#242f3d] text-sm text-white outline-none" />
+        <input id="auth-password" type="password" placeholder="Пароль" class="w-full px-4 py-3 rounded-xl bg-[#242f3d] text-sm text-white outline-none" onkeydown="if(event.key==='Enter') submitAuth()" />
+        <button onclick="submitAuth()" class="w-full py-3 rounded-xl font-semibold text-sm text-white bg-sky-500 hover:bg-sky-400 transition shadow-lg">
+          <span id="auth-submit-text">Войти</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN APP -->
+  <div id="app" class="hidden flex h-[100dvh] w-full overflow-hidden relative">
+    <!-- SIDEBAR -->
+    <aside id="sidebar" class="w-full md:w-[340px] lg:w-[380px] flex-shrink-0 flex flex-col border-r z-20" style="background: var(--bg-sidebar); border-color: var(--border-subtle);">
+      <div class="px-3 pt-3 pb-2 flex items-center gap-2">
+        <button onclick="openNavDrawer()" class="p-2 rounded-full hover:bg-white/10" style="color: var(--text-secondary);"><i data-lucide="menu" class="w-5 h-5"></i></button>
+        <div class="relative flex-1">
+          <i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2" style="color: var(--text-secondary);"></i>
+          <input id="search-input" type="text" placeholder="Поиск друзей (@username) и чатов..." class="w-full pl-9 pr-3 py-2 rounded-full text-sm outline-none" style="background: var(--bg-input); color: var(--text-primary);" />
+        </div>
+        <button onclick="openCreateChannelModal()" title="Создать канал" class="p-2 rounded-full hover:bg-white/10" style="color: var(--accent-bright);"><i data-lucide="square-pen" class="w-5 h-5"></i></button>
+      </div>
+
+      <!-- Global Friend Search Results -->
+      <div id="global-search-results" class="hidden px-3 py-2 border-b space-y-1 max-h-56 overflow-y-auto" style="border-color: var(--border-subtle);"></div>
+
+      <!-- Reels Strip -->
+      <div id="reels-strip" class="px-3 py-2 border-b flex items-center gap-3 overflow-x-auto no-scrollbar" style="border-color: var(--border-subtle);"></div>
+
+      <!-- Folders -->
+      <div id="folder-tabs" class="px-2 pt-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar border-b" style="border-color: var(--border-subtle);"></div>
+
+      <!-- Chats -->
+      <div id="chat-list" class="flex-1 overflow-y-auto p-1.5 space-y-0.5"></div>
+
+      <!-- Quick Nav -->
+      <div class="px-3 py-2 border-t flex items-center justify-between text-xs" style="border-color: var(--border-subtle); background: var(--bg-panel);">
+        <button onclick="setFolder('all')" class="flex flex-col items-center gap-0.5 px-2 py-1" style="color: var(--accent-bright);"><i data-lucide="message-circle" class="w-4 h-4"></i><span>Чаты</span></button>
+        <button onclick="openReelViewer(0)" class="flex flex-col items-center gap-0.5 px-2 py-1" style="color: var(--text-secondary);"><i data-lucide="clapperboard" class="w-4 h-4"></i><span>Рилсы</span></button>
+        <button onclick="openGiftModal()" class="flex flex-col items-center gap-0.5 px-2 py-1 text-amber-400"><i data-lucide="gift" class="w-4 h-4"></i><span>Подарки</span></button>
+        <button onclick="openPremiumModal()" class="flex flex-col items-center gap-0.5 px-2 py-1 text-purple-400"><i data-lucide="sparkles" class="w-4 h-4"></i><span>Premium</span></button>
+        <button onclick="openSettingsModal()" class="flex flex-col items-center gap-0.5 px-2 py-1" style="color: var(--text-secondary);"><i data-lucide="settings" class="w-4 h-4"></i><span>Настройки</span></button>
+      </div>
+    </aside>
+
+    <!-- CHAT AREA -->
+    <main id="chat-area" class="hidden md:flex flex-1 flex-col h-full relative chat-bg min-w-0">
+      <div id="empty-chat-state" class="flex-1 flex flex-col items-center justify-center p-6 text-center">
+        <div class="w-20 h-20 rounded-full flex items-center justify-center mb-4 bg-white/10"><i data-lucide="send" class="w-9 h-9 text-sky-400"></i></div>
+        <h2 class="text-lg font-semibold mb-1">Выберите чат или найдите друга</h2>
+        <p class="text-sm max-w-xs" style="color: var(--text-secondary);">Введите @username друга в поиске слева, чтобы начать переписку или позвонить по видео.</p>
+      </div>
+
+      <div id="active-chat-container" class="hidden flex-col h-full w-full">
+        <header class="px-3 sm:px-4 py-2.5 flex items-center justify-between border-b" style="background: var(--bg-panel); border-color: var(--border-subtle);">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <button onclick="backMobile()" class="md:hidden p-1.5 rounded-full hover:bg-white/10"><i data-lucide="arrow-left" class="w-5 h-5"></i></button>
+            <div onclick="toggleInfoDrawer()" class="flex items-center gap-3 min-w-0 cursor-pointer">
+              <div id="header-avatar" class="w-10 h-10 rounded-full flex items-center justify-center text-lg text-white flex-shrink-0"></div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <h2 id="header-title" class="font-semibold text-sm sm:text-base truncate"></h2>
+                  <span id="header-badge" class="hidden"></span>
+                </div>
+                <p id="header-status" class="text-xs truncate" style="color: var(--text-secondary);"></p>
+              </div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1">
+            <button onclick="openGiftModal()" title="Подарить подарок" class="p-2 rounded-full hover:bg-white/10 text-amber-400"><i data-lucide="gift" class="w-5 h-5"></i></button>
+            <button onclick="initiateWebRTCCall(false)" title="Аудиозвонок" class="p-2 rounded-full hover:bg-white/10" style="color: var(--text-secondary);"><i data-lucide="phone" class="w-5 h-5"></i></button>
+            <button onclick="initiateWebRTCCall(true)" title="Видеозвонок" class="p-2 rounded-full hover:bg-white/10" style="color: var(--text-secondary);"><i data-lucide="video" class="w-5 h-5"></i></button>
+            <button onclick="toggleInfoDrawer()" title="Инфо" class="p-2 rounded-full hover:bg-white/10" style="color: var(--text-secondary);"><i data-lucide="panel-right" class="w-5 h-5"></i></button>
+          </div>
+        </header>
+
+        <div id="pinned-banner" class="hidden px-4 py-1.5 border-b flex items-center justify-between text-xs" style="background: var(--bg-panel); border-color: var(--border-subtle);">
+          <div class="truncate"><span class="text-sky-400 font-semibold">Закреплено: </span><span id="pinned-text"></span></div>
+        </div>
+
+        <div id="messages-container" class="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-2.5 flex flex-col"></div>
+
+        <div id="reply-bar" class="hidden px-4 py-2 border-t flex items-center justify-between" style="background: var(--bg-panel); border-color: var(--border-subtle);">
+          <div class="border-l-2 border-sky-400 pl-2.5 min-w-0">
+            <div id="reply-sender" class="text-xs font-semibold text-sky-400"></div>
+            <div id="reply-text" class="text-xs truncate" style="color: var(--text-secondary);"></div>
+          </div>
+          <button onclick="clearReply()" class="p-1"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+
+        <!-- Sticker Panel -->
+        <div id="sticker-panel" class="hidden absolute bottom-16 left-3 w-80 rounded-2xl shadow-2xl border p-3 z-30 h-60 overflow-y-auto" style="background: var(--bg-panel); border-color: var(--border-subtle);"></div>
+
+        <footer class="px-2 sm:px-4 py-2.5 border-t flex items-end gap-1.5" style="background: var(--bg-panel); border-color: var(--border-subtle);">
+          <label class="p-2.5 rounded-full hover:bg-white/10 cursor-pointer" style="color: var(--text-secondary);" title="Отправить фото">
+            <i data-lucide="image" class="w-5 h-5"></i>
+            <input type="file" accept="image/*" class="hidden" onchange="sendPhotoFile(this)" />
+          </label>
+          <button onclick="toggleStickerPanel()" class="p-2.5 rounded-full hover:bg-white/10" style="color: var(--text-secondary);"><i data-lucide="smile" class="w-5 h-5"></i></button>
+          <div class="flex-1 rounded-2xl px-3.5 py-2 flex items-center gap-2" style="background: var(--bg-input);">
+            <textarea id="message-input" rows="1" placeholder="Написать сообщение..." class="w-full bg-transparent text-sm outline-none resize-none max-h-28" style="color: var(--text-primary);"></textarea>
+            <span id="recording-indicator" class="hidden text-xs text-rose-400 font-semibold animate-pulse">● Запись...</span>
+          </div>
+          <button id="btn-voice" onclick="toggleRealVoiceRecord()" class="p-2.5 rounded-full hover:bg-white/10" style="color: var(--text-secondary);"><i data-lucide="mic" class="w-5 h-5"></i></button>
+          <button id="btn-send" onclick="sendTextMessage()" class="hidden p-2.5 rounded-full text-white" style="background: var(--accent);"><i data-lucide="send-horizontal" class="w-5 h-5"></i></button>
+        </footer>
+      </div>
+    </main>
+
+    <!-- INFO DRAWER -->
+    <aside id="info-drawer" class="hidden w-full sm:w-80 border-l flex-col h-full z-20 overflow-y-auto" style="background: var(--bg-panel); border-color: var(--border-subtle);"></aside>
+  </div>
+
+  <!-- NAV DRAWER -->
+  <div id="nav-drawer-backdrop" class="hidden fixed inset-0 bg-black/60 z-40" onclick="closeNavDrawer()"></div>
+  <div id="nav-drawer" class="fixed top-0 left-0 h-full w-72 z-50 transform -translate-x-full transition-transform duration-200 flex flex-col shadow-2xl" style="background: var(--bg-panel);">
+    <div class="p-4 border-b" style="border-color: var(--border-subtle);">
+      <div class="flex items-center justify-between mb-2">
+        <div id="drawer-avatar" class="w-12 h-12 rounded-full bg-sky-500 flex items-center justify-center text-2xl"></div>
+        <button onclick="socket.emit('topup_stars')" class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-400">★ <span id="drawer-stars">1500</span> +</button>
+      </div>
+      <div class="font-semibold" id="drawer-name"></div>
+      <div class="text-xs" style="color: var(--text-secondary);" id="drawer-username"></div>
+    </div>
+    <div class="p-2 space-y-1 text-sm flex-1">
+      <button onclick="closeNavDrawer(); openCreateChannelModal()" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/10"><i data-lucide="megaphone" class="w-4 h-4 text-sky-400"></i>Создать канал</button>
+      <button onclick="closeNavDrawer(); setFolder('archive')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/10"><i data-lucide="archive" class="w-4 h-4 text-emerald-400"></i>Архив</button>
+      <button onclick="closeNavDrawer(); openPremiumModal()" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/10 text-purple-300"><i data-lucide="sparkles" class="w-4 h-4 text-purple-400"></i>PulseGram Premium</button>
+      <button onclick="closeNavDrawer(); openSettingsModal()" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/10"><i data-lucide="settings" class="w-4 h-4"></i>Настройки</button>
+      <button onclick="logout()" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-rose-500/15 text-rose-400"><i data-lucide="log-out" class="w-4 h-4"></i>Выйти</button>
+    </div>
+  </div>
+
+  <!-- MODAL -->
+  <div id="modal-backdrop" class="hidden fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4" onclick="if(event.target.id==='modal-backdrop') closeModal()">
+    <div id="modal-box" class="w-full max-w-lg rounded-2xl border overflow-hidden max-h-[90dvh] flex flex-col" style="background: var(--bg-panel); border-color: var(--border-subtle);"></div>
+  </div>
+
+  <!-- REELS VIEWER -->
+  <div id="reels-viewer" class="hidden fixed inset-0 bg-black z-50 flex items-center justify-center"></div>
+
+  <!-- WEBRTC CALL OVERLAY -->
+  <div id="call-overlay" class="hidden fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-xl flex flex-col items-center justify-between p-6 text-white">
+    <div class="text-center">
+      <h2 id="call-peer-name" class="text-2xl font-bold"></h2>
+      <p id="call-status-text" class="text-sm text-sky-300 mt-1">Соединение...</p>
+    </div>
+    <div class="relative w-full max-w-xl flex-1 my-4 flex items-center justify-center">
+      <video id="remote-video" autoplay playsinline class="w-full h-full max-h-[60dvh] rounded-3xl object-cover bg-slate-900"></video>
+      <video id="local-video" autoplay playsinline muted class="w-28 h-36 rounded-2xl object-cover bg-slate-800 border border-white/20 absolute bottom-4 right-4 shadow-xl"></video>
+    </div>
+    <div id="incoming-call-actions" class="hidden flex gap-6">
+      <button onclick="acceptIncomingCall()" class="px-6 py-3 rounded-full bg-emerald-500 font-semibold flex items-center gap-2"><i data-lucide="phone" class="w-5 h-5"></i>Ответить</button>
+      <button onclick="endWebRTCCall()" class="px-6 py-3 rounded-full bg-rose-600 font-semibold flex items-center gap-2"><i data-lucide="phone-off" class="w-5 h-5"></i>Отклонить</button>
+    </div>
+    <div id="active-call-actions" class="flex gap-4">
+      <button onclick="endWebRTCCall()" class="w-16 h-14 rounded-full bg-rose-600 flex items-center justify-center"><i data-lucide="phone-off" class="w-6 h-6"></i></button>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="hidden fixed top-4 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full bg-slate-800 text-white text-sm shadow-xl border border-white/15"></div>
+
+  <script>
+    const socket = io();
+    let authMode = 'login';
+    let authAvatar = '😎';
+    let currentUser = null;
+    let chats = [];
+    let reels = [];
+    let activeChatId = null;
+    let activeFolder = 'all';
+    let replyTo = null;
+    let activeReelIndex = 0;
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let pc = null;
+    let localStream = null;
+    let callTargetUsername = null;
+    let pendingIncomingCall = null;
+
+    const GIFTS_CATALOG = [
+      { id: 'g_bear', name: 'Плюшевый мишка', emoji: '🧸', stars: 50 },
+      { id: 'g_heart', name: 'Кристальное сердце', emoji: '❤️', stars: 100 },
+      { id: 'g_cake', name: 'Праздничный торт', emoji: '🎂', stars: 150 },
+      { id: 'g_rocket', name: 'Космо-ракета', emoji: '🚀', stars: 350 },
+      { id: 'g_diamond', name: 'Бриллиант', emoji: '💎', stars: 500 },
+      { id: 'g_crown', name: 'Корона', emoji: '👑', stars: 1000 }
+    ];
+
+    const STICKERS = ['🚀','👽','🥳','😎','🤯','🥹','🔥','😺','😻','😹','🤝','💎'];
+
+    function showToast(txt) {
+      const el = document.getElementById('toast');
+      el.textContent = txt;
+      el.classList.remove('hidden');
+      setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+
+    // AUTH
+    function setAuthMode(mode) {
+      authMode = mode;
+      document.getElementById('reg-name-wrap').classList.toggle('hidden', mode === 'login');
+      document.getElementById('auth-submit-text').textContent = mode === 'login' ? 'Войти' : 'Создать аккаунт';
+      document.getElementById('tab-login').className = `flex-1 py-2 rounded-lg transition ${mode==='login' ? 'bg-[#2b5278] text-white' : 'text-[#8e9fad]'}`;
+      document.getElementById('tab-reg').className = `flex-1 py-2 rounded-lg transition ${mode==='register' ? 'bg-[#2b5278] text-white' : 'text-[#8e9fad]'}`;
+    }
+
+    function pickAuthAvatar(em, btn) {
+      authAvatar = em;
+      document.querySelectorAll('.auth-av').forEach(b => b.classList.remove('ring-2', 'ring-sky-400'));
+      btn.classList.add('ring-2', 'ring-sky-400');
+    }
+
+    async function submitAuth() {
+      const errEl = document.getElementById('auth-error');
+      errEl.classList.add('hidden');
+      const username = document.getElementById('auth-username').value.trim();
+      const password = document.getElementById('auth-password').value;
+      const name = document.getElementById('auth-name').value.trim();
+
+      const url = authMode === 'login' ? '/api/login' : '/api/register';
+      const body = authMode === 'login' ? { username, password } : { name, username, password, avatar: authAvatar };
+
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          errEl.textContent = data.error || 'Ошибка';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        localStorage.setItem('pg_user', JSON.stringify(data.user));
+        enterApp(data.user);
+      } catch (e) {
+        errEl.textContent = 'Нет соединения с сервером';
+        errEl.classList.remove('hidden');
+      }
+    }
+
+    function enterApp(user) {
+      currentUser = user;
+      document.getElementById('auth-screen').classList.add('hidden');
+      document.getElementById('app').classList.remove('hidden');
+      socket.emit('auth', { username: user.username });
+      updateProfileUI();
+    }
+
+    function logout() {
+      localStorage.removeItem('pg_user');
+      location.reload();
+    }
+
+    function updateProfileUI() {
+      if (!currentUser) return;
+      document.getElementById('drawer-avatar').textContent = currentUser.avatar;
+      document.getElementById('drawer-name').textContent = currentUser.name + (currentUser.isPremium ? ' ⭐' : '');
+      document.getElementById('drawer-username').textContent = currentUser.username;
+      document.getElementById('drawer-stars').textContent = currentUser.stars;
+    }
+
+    // SOCKET LISTENERS
+    socket.on('init_data', (data) => {
+      currentUser = data.user;
+      chats = data.chats;
+      reels = data.reels;
+      if (!activeChatId && chats.length > 0) activeChatId = chats[0].id;
+      updateProfileUI();
+      renderReelsStrip();
+      renderFolders();
+      renderChatList();
+      renderActiveChat();
+    });
+
+    socket.on('chats_sync', (updatedChats) => {
+      chats = updatedChats;
+      renderFolders();
+      renderChatList();
+      renderActiveChat();
+    });
+
+    socket.on('open_chat', (chatId) => {
+      document.getElementById('global-search-results').classList.add('hidden');
+      document.getElementById('search-input').value = '';
+      selectChat(chatId);
+    });
+
+    socket.on('new_message', ({ chatId, message }) => {
+      const c = chats.find(x => x.id === chatId);
+      if (c) {
+        c.messages.push(message);
+        renderChatList();
+        if (activeChatId === chatId) renderActiveChat();
+        else showToast(`Новое сообщение: ${c.name}`);
+      }
+    });
+
+    socket.on('message_updated', ({ chatId, message }) => {
+      const c = chats.find(x => x.id === chatId);
+      if (!c) return;
+      const idx = c.messages.findIndex(m => m.id === message.id);
+      if (idx !== -1) c.messages[idx] = message;
+      if (activeChatId === chatId) renderActiveChat();
+    });
+
+    socket.on('message_deleted', ({ chatId, msgId }) => {
+      const c = chats.find(x => x.id === chatId);
+      if (!c) return;
+      c.messages = c.messages.filter(m => m.id !== msgId);
+      renderChatList();
+      if (activeChatId === chatId) renderActiveChat();
+    });
+
+    socket.on('chats_sync_single', ({ chatId, messages }) => {
+      const c = chats.find(x => x.id === chatId);
+      if (c) { c.messages = messages; if (activeChatId === chatId) renderActiveChat(); }
+    });
+
+    socket.on('user_typing', ({ chatId }) => {
+      if (activeChatId === chatId) {
+        const el = document.getElementById('header-status');
+        el.textContent = 'печатает...';
+        clearTimeout(window._typTimer);
+        window._typTimer = setTimeout(() => renderActiveChat(), 1500);
+      }
+    });
+
+    socket.on('presence_update', ({ username, online }) => {
+      chats.forEach(c => {
+        if (c.type === 'dm' && c.username === username) {
+          c.online = online;
+          c.status = online ? 'в сети' : 'был(а) недавно';
+        }
+      });
+      renderChatList();
+      if (getActiveChat()?.username === username) renderActiveChat();
+    });
+
+    socket.on('user_updated', (u) => {
+      currentUser = u;
+      localStorage.setItem('pg_user', JSON.stringify(u));
+      updateProfileUI();
+    });
+
+    socket.on('reels_sync', (r) => {
+      reels = r;
+      renderReelsStrip();
+      if (!document.getElementById('reels-viewer').classList.contains('hidden')) renderActiveReel();
+    });
+
+    socket.on('toast_error', (msg) => showToast(msg));
+
+    socket.on('search_results', ({ users, channels }) => {
+      const box = document.getElementById('global-search-results');
+      if (users.length === 0 && channels.length === 0) {
+        box.innerHTML = '<div class="text-xs text-center py-2 opacity-60">Пользователи не найдены</div>';
+      } else {
+        box.innerHTML = `<div class="text-[11px] font-semibold text-sky-400">Найденные люди и каналы:</div>` +
+          users.map(u => `
+            <button onclick="socket.emit('start_dm', { targetUsername: '${u.username}' })" class="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-white/10 text-left text-sm">
+              <span class="text-xl">${u.avatar}</span>
+              <div class="flex-1 min-w-0"><div class="font-semibold truncate">${escapeHtml(u.name)}</div><div class="text-xs opacity-65">${u.username}</div></div>
+              <span class="text-xs text-sky-400">Написать</span>
+            </button>
+          `).join('') +
+          channels.map(ch => `
+            <button onclick="selectChat('${ch.id}'); document.getElementById('global-search-results').classList.add('hidden')" class="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-white/10 text-left text-sm">
+              <span class="text-xl">${ch.avatar}</span>
+              <div class="flex-1 min-w-0"><div class="font-semibold truncate">${escapeHtml(ch.name)}</div><div class="text-xs opacity-65">${ch.username}</div></div>
+            </button>
+          `).join('');
+      }
+      box.classList.remove('hidden');
+    });
+
+    // RENDERING
+    function getActiveChat() { return chats.find(c => c.id === activeChatId) || null; }
+
+    function setFolder(f) { activeFolder = f; renderFolders(); renderChatList(); }
+
+    function renderFolders() {
+      const folders = [
+        { id: 'all', label: 'Все' },
+        { id: 'dm', label: 'Личные' },
+        { id: 'channel', label: 'Каналы' },
+        { id: 'archive', label: 'Архив' }
+      ];
+      document.getElementById('folder-tabs').innerHTML = folders.map(f => `
+        <button onclick="setFolder('${f.id}')" class="px-3 py-2 text-xs font-medium border-b-2 ${activeFolder===f.id ? 'border-sky-400 text-sky-400' : 'border-transparent opacity-70'}">${f.label}</button>
+      `).join('');
+    }
+
+    function renderChatList() {
+      let list = chats.filter(c => {
+        if (activeFolder === 'archive') return c.archived;
+        if (c.archived) return false;
+        if (activeFolder === 'dm') return c.type === 'dm';
+        if (activeFolder === 'channel') return c.type === 'channel';
+        return true;
+      });
+      list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+
+      document.getElementById('chat-list').innerHTML = list.map(c => {
+        const last = c.messages[c.messages.length - 1];
+        const preview = !last ? 'Нет сообщений' : last.type === 'sticker' ? `Стикер ${last.sticker}` : last.type === 'gift' ? `🎁 ${last.giftName}` : last.type === 'voice' ? '🎤 Голосовое' : last.type === 'image' ? '🖼️ Фото' : last.text;
+        return `
+          <div onclick="selectChat('${c.id}')" class="flex items-center gap-3 p-2.5 rounded-xl cursor-pointer ${c.id===activeChatId ? 'text-white' : 'hover:bg-white/5'}" style="${c.id===activeChatId ? 'background: var(--bg-active);' : ''}">
+            <div class="w-11 h-11 rounded-full bg-gradient-to-br ${c.avatarBg || 'from-sky-500 to-indigo-600'} flex items-center justify-center text-xl relative text-white flex-shrink-0">
+              ${c.avatar}
+              ${c.online && c.type==='dm' ? '<span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#17212b]"></span>' : ''}
+            </div>
+            <div class="flex-1 min-w-0">
+              <div class="flex justify-between items-center"><span class="font-semibold text-sm truncate">${escapeHtml(c.name)}</span><span class="text-[11px] opacity-70">${last ? last.time : ''}</span></div>
+              <div class="text-xs opacity-75 truncate">${escapeHtml(preview)}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+      lucide.createIcons();
+    }
+
+    function selectChat(id) {
+      activeChatId = id;
+      if (window.innerWidth < 768) {
+        document.getElementById('sidebar').classList.add('hidden');
+        document.getElementById('chat-area').classList.remove('hidden');
+        document.getElementById('chat-area').classList.add('flex');
+      }
+      renderChatList();
+      renderActiveChat();
+    }
+
+    function backMobile() {
+      document.getElementById('chat-area').classList.add('hidden');
+      document.getElementById('sidebar').classList.remove('hidden');
+    }
+
+    function renderActiveChat() {
+      const chat = getActiveChat();
+      if (!chat) {
+        document.getElementById('empty-chat-state').classList.remove('hidden');
+        document.getElementById('active-chat-container').classList.add('hidden');
+        return;
+      }
+      document.getElementById('empty-chat-state').classList.add('hidden');
+      document.getElementById('active-chat-container').classList.remove('hidden');
+      document.getElementById('active-chat-container').classList.add('flex');
+
+      const av = document.getElementById('header-avatar');
+      av.className = `w-10 h-10 rounded-full bg-gradient-to-br ${chat.avatarBg || 'from-sky-500 to-indigo-600'} flex items-center justify-center text-lg text-white flex-shrink-0`;
+      av.textContent = chat.avatar;
+      document.getElementById('header-title').textContent = chat.name;
+      document.getElementById('header-status').textContent = chat.status || '';
+
+      const pinned = chat.messages.find(m => m.pinned);
+      document.getElementById('pinned-banner').classList.toggle('hidden', !pinned);
+      if (pinned) document.getElementById('pinned-text').textContent = pinned.text || 'Сообщение';
+
+      const container = document.getElementById('messages-container');
+      container.innerHTML = chat.messages.map(m => {
+        const isMe = currentUser && m.sender === currentUser.username;
+        let inner = '';
+        if (m.type === 'sticker') {
+          inner = `<div class="text-6xl">${m.sticker}</div>`;
+        } else if (m.type === 'gift') {
+          inner = `<div class="gift-card-bg rounded-2xl p-4 text-center"><div class="text-xs text-amber-300 font-semibold">ПОДАРОК</div><div class="text-5xl my-2">${m.giftEmoji}</div><div class="font-bold text-sm">${escapeHtml(m.giftName)}</div><div class="text-xs text-amber-300">★ ${m.stars}</div>${m.note ? `<div class="text-xs mt-1 italic opacity-85">«${escapeHtml(m.note)}»</div>` : ''}</div>`;
+        } else if (m.type === 'voice') {
+          inner = `<audio controls src="${m.audioData}" class="h-9 max-w-[230px]"></audio>`;
+        } else if (m.type === 'image') {
+          inner = `<img src="${m.imageData}" class="max-w-[260px] rounded-xl" />`;
+        } else {
+          inner = `${chat.type==='channel' ? `<div class="text-xs font-semibold text-sky-400 mb-0.5">${escapeHtml(m.senderName)}</div>` : ''}<div class="text-sm whitespace-pre-wrap">${escapeHtml(m.text)}</div>`;
+        }
+
+        const reacts = m.reactions ? Object.entries(m.reactions).map(([em, cnt]) => `<button onclick="socket.emit('react_message',{chatId:'${chat.id}',msgId:'${m.id}',emoji:'${em}'})" class="px-1.5 py-0.5 rounded-full text-xs bg-black/25">${em} ${cnt}</button>`).join('') : '';
+
+        return `
+          <div class="group relative max-w-[80%] sm:max-w-[68%] ${isMe ? 'self-end' : 'self-start'}">
+            <div class="hidden group-hover:flex gap-1 absolute -top-6 ${isMe ? 'right-0' : 'left-0'} px-2 py-0.5 rounded-full bg-slate-800 border border-white/10 z-10 text-xs">
+              <button onclick="socket.emit('react_message',{chatId:'${chat.id}',msgId:'${m.id}',emoji:'❤️'})">❤️</button>
+              <button onclick="socket.emit('react_message',{chatId:'${chat.id}',msgId:'${m.id}',emoji:'🔥'})">🔥</button>
+              <button onclick="setReply('${m.id}')">↩</button>
+              <button onclick="socket.emit('pin_message',{chatId:'${chat.id}',msgId:'${m.id}'})">📌</button>
+              <button onclick="socket.emit('delete_message',{chatId:'${chat.id}',msgId:'${m.id}'})">🗑</button>
+            </div>
+            <div class="rounded-2xl px-3.5 py-2 ${m.type==='sticker'||m.type==='gift' ? '' : 'shadow-sm'}" style="${m.type==='sticker'||m.type==='gift' ? '' : (isMe ? 'background:var(--bg-msg-out)' : 'background:var(--bg-msg-in)')}">
+              ${m.replyTo ? `<div class="border-l-2 border-sky-400 pl-2 mb-1 text-xs opacity-80"><b>${escapeHtml(m.replyTo.senderName)}:</b> ${escapeHtml(m.replyTo.text)}</div>` : ''}
+              ${inner}
+              ${reacts ? `<div class="flex gap-1 mt-1">${reacts}</div>` : ''}
+              <div class="text-[10px] text-right opacity-60 mt-0.5">${m.time}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+      container.scrollTop = container.scrollHeight;
+      lucide.createIcons();
+    }
+
+    function sendTextMessage() {
+      const inp = document.getElementById('message-input');
+      const text = inp.value.trim();
+      const chat = getActiveChat();
+      if (!text || !chat) return;
+      socket.emit('send_message', { chatId: chat.id, msg: { type: 'text', text, replyTo } });
+      inp.value = '';
+      clearReply();
+      updateSendBtn();
+    }
+
+    function setReply(msgId) {
+      const m = getActiveChat()?.messages.find(x => x.id === msgId);
+      if (!m) return;
+      replyTo = { id: m.id, senderName: m.senderName || m.sender, text: m.text || 'Вложение' };
+      document.getElementById('reply-bar').classList.remove('hidden');
+      document.getElementById('reply-sender').textContent = replyTo.senderName;
+      document.getElementById('reply-text').textContent = replyTo.text;
+    }
+    function clearReply() { replyTo = null; document.getElementById('reply-bar').classList.add('hidden'); }
+
+    function toggleStickerPanel() {
+      const p = document.getElementById('sticker-panel');
+      p.classList.toggle('hidden');
+      p.innerHTML = `<div class="grid grid-cols-4 gap-2">${STICKERS.map(s => `<button onclick="sendSticker('${s}')" class="text-4xl p-2 rounded-xl hover:bg-white/10">${s}</button>`).join('')}</div>`;
+    }
+    function sendSticker(sticker) {
+      const chat = getActiveChat();
+      if (!chat) return;
+      socket.emit('send_message', { chatId: chat.id, msg: { type: 'sticker', sticker } });
+      document.getElementById('sticker-panel').classList.add('hidden');
+    }
+
+    function sendPhotoFile(input) {
+      const file = input.files[0];
+      const chat = getActiveChat();
+      if (!file || !chat) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        socket.emit('send_message', { chatId: chat.id, msg: { type: 'image', imageData: reader.result } });
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function toggleRealVoiceRecord() {
+      const chat = getActiveChat();
+      if (!chat) return;
+      if (!mediaRecorder || mediaRecorder.state === 'inactive') {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          mediaRecorder = new MediaRecorder(stream);
+          audioChunks = [];
+          mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
+          mediaRecorder.onstop = () => {
+            const blob = new Blob(audioChunks, { type: 'audio/webm' });
+            const reader = new FileReader();
+            reader.onload = () => {
+              socket.emit('send_message', { chatId: chat.id, msg: { type: 'voice', audioData: reader.result } });
+            };
+            reader.readAsDataURL(blob);
+            stream.getTracks().forEach(t => t.stop());
+          };
+          mediaRecorder.start();
+          document.getElementById('recording-indicator').classList.remove('hidden');
+        } catch (e) {
+          showToast('Разрешите доступ к микрофону для записи голосовых');
+        }
+      } else {
+        mediaRecorder.stop();
+        document.getElementById('recording-indicator').classList.add('hidden');
+      }
+    }
+
+    // WEBRTC REAL CALLS
+    async function initiateWebRTCCall(isVideo) {
+      const chat = getActiveChat();
+      if (!chat || chat.type !== 'dm') { showToast('Звонки доступны в личных чатах'); return; }
+      callTargetUsername = chat.username;
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: isVideo });
+        document.getElementById('local-video').srcObject = localStream;
+        document.getElementById('call-peer-name').textContent = chat.name;
+        document.getElementById('call-status-text').textContent = 'Вызов...';
+        document.getElementById('incoming-call-actions').classList.add('hidden');
+        document.getElementById('active-call-actions').classList.remove('hidden');
+        document.getElementById('call-overlay').classList.remove('hidden');
+
+        pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+        localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+        pc.ontrack = e => { document.getElementById('remote-video').srcObject = e.streams[0]; };
+        pc.onicecandidate = e => {
+          if (e.candidate) socket.emit('ice_candidate', { targetUsername: callTargetUsername, candidate: e.candidate });
+        };
+
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        socket.emit('call_offer', { targetUsername: callTargetUsername, offer, isVideo, chatId: chat.id });
+      } catch (e) {
+        showToast('Нет доступа к микрофону/камере');
+      }
+    }
+
+    socket.on('incoming_call', (data) => {
+      pendingIncomingCall = data;
+      callTargetUsername = data.fromUsername;
+      document.getElementById('call-peer-name').textContent = data.fromName;
+      document.getElementById('call-status-text').textContent = data.isVideo ? 'Входящий видеозвонок...' : 'Входящий аудиозвонок...';
+      document.getElementById('incoming-call-actions').classList.remove('hidden');
+      document.getElementById('active-call-actions').classList.add('hidden');
+      document.getElementById('call-overlay').classList.remove('hidden');
+      lucide.createIcons();
+    });
+
+    async function acceptIncomingCall() {
+      if (!pendingIncomingCall) return;
+      const { fromUsername, offer, isVideo } = pendingIncomingCall;
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: isVideo });
+        document.getElementById('local-video').srcObject = localStream;
+        document.getElementById('incoming-call-actions').classList.add('hidden');
+        document.getElementById('active-call-actions').classList.remove('hidden');
+        document.getElementById('call-status-text').textContent = 'На связи';
+
+        pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+        localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+        pc.ontrack = e => { document.getElementById('remote-video').srcObject = e.streams[0]; };
+        pc.onicecandidate = e => {
+          if (e.candidate) socket.emit('ice_candidate', { targetUsername: fromUsername, candidate: e.candidate });
+        };
+
+        await pc.setRemoteDescription(new RTCSessionDescription(offer));
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        socket.emit('call_answer', { targetUsername: fromUsername, answer });
+      } catch (e) {
+        showToast('Ошибка доступа к камере/микрофону');
+        endWebRTCCall();
+      }
+    }
+
+    socket.on('call_answered', async ({ answer }) => {
+      if (pc) {
+        await pc.setRemoteDescription(new RTCSessionDescription(answer));
+        document.getElementById('call-status-text').textContent = 'На связи';
+      }
+    });
+
+    socket.on('ice_candidate', async ({ candidate }) => {
+      if (pc && candidate) {
+        try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch (e) {}
+      }
+    });
+
+    socket.on('call_ended', () => cleanupCall());
+
+    function endWebRTCCall() {
+      if (callTargetUsername) socket.emit('call_end', { targetUsername: callTargetUsername });
+      cleanupCall();
+    }
+
+    function cleanupCall() {
+      if (pc) { pc.close(); pc = null; }
+      if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+      pendingIncomingCall = null;
+      callTargetUsername = null;
+      document.getElementById('call-overlay').classList.add('hidden');
+    }
+
+    // REELS, GIFTS, CHANNELS, SETTINGS, PREMIUM
+    function renderReelsStrip() {
+      const el = document.getElementById('reels-strip');
+      el.innerHTML = `<button onclick="openCreateReelModal()" class="flex flex-col items-center gap-1 flex-shrink-0"><div class="w-12 h-12 rounded-full border-2 border-dashed border-sky-400 flex items-center justify-center text-xl relative">${currentUser?.avatar || '😎'}<span class="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-sky-500 text-white text-xs flex items-center justify-center">+</span></div><span class="text-[11px] opacity-75">Мой рилс</span></button>` +
+        reels.map((r, i) => `<button onclick="openReelViewer(${i})" class="flex flex-col items-center gap-1 flex-shrink-0"><div class="story-ring"><div class="w-11 h-11 rounded-full flex items-center justify-center text-xl bg-[#17212b]">${r.avatar}</div></div><span class="text-[11px] truncate max-w-[54px]">${escapeHtml(r.author.split(' ')[0])}</span></button>`).join('');
+    }
+
+    function openReelViewer(i) { activeReelIndex = i; document.getElementById('reels-viewer').classList.remove('hidden'); renderActiveReel(); }
+    function closeReelViewer() { document.getElementById('reels-viewer').classList.add('hidden'); }
+    function renderActiveReel() {
+      const r = reels[activeReelIndex];
+      if (!r) return closeReelViewer();
+      document.getElementById('reels-viewer').innerHTML = `
+        <div class="relative w-full max-w-[400px] h-full sm:h-[88dvh] sm:rounded-3xl bg-gradient-to-br ${r.gradient} p-4 flex flex-col justify-between text-white">
+          <div class="flex justify-between items-center"><div class="font-semibold">${escapeHtml(r.author)}</div><button onclick="closeReelViewer()" class="p-1.5 rounded-full bg-black/40">✕</button></div>
+          <div class="text-center my-auto"><div class="text-6xl mb-4">${r.avatar}</div><p class="text-lg font-medium">${escapeHtml(r.caption)}</p><div class="text-xs opacity-75 mt-2">🎵 ${escapeHtml(r.music)}</div></div>
+          <div class="flex items-center gap-2">
+            <button onclick="socket.emit('like_reel',{reelId:'${r.id}'})" class="px-3 py-2 rounded-xl bg-black/40">❤️ ${r.likes}</button>
+            <input id="reel-comm" placeholder="Комментарий..." class="flex-1 px-3 py-2 rounded-xl bg-black/40 text-xs outline-none" onkeydown="if(event.key==='Enter'){socket.emit('comment_reel',{reelId:'${r.id}',text:this.value});this.value='';}" />
+            <button onclick="if(activeReelIndex<reels.length-1){activeReelIndex++;renderActiveReel();}else closeReelViewer();" class="px-3 py-2 rounded-xl bg-black/40 text-xs">→</button>
+          </div>
+        </div>`;
+    }
+
+    function openCreateReelModal() {
+      openModal(`
+        <div class="p-4 border-b flex justify-between" style="border-color: var(--border-subtle);"><h3 class="font-semibold">Новый рилс</h3><button onclick="closeModal()">✕</button></div>
+        <div class="p-4 space-y-3">
+          <textarea id="r-cap" rows="3" placeholder="Описание рилса..." class="w-full p-3 rounded-xl text-sm outline-none" style="background:var(--bg-input)"></textarea>
+          <input id="r-mus" value="Trending Beat 🎵" class="w-full px-3 py-2 rounded-xl text-sm outline-none" style="background:var(--bg-input)" />
+          <button onclick="socket.emit('publish_reel',{caption:document.getElementById('r-cap').value,music:document.getElementById('r-mus').value,gradient:'from-fuchsia-600 via-purple-600 to-indigo-700'});closeModal();showToast('Рилс опубликован!');" class="w-full py-2.5 rounded-xl font-semibold text-white premium-gradient">Опубликовать</button>
+        </div>`);
+    }
+
+    function openGiftModal() {
+      const chat = getActiveChat();
+      if (!chat) return;
+      openModal(`
+        <div class="p-4 border-b flex justify-between items-center" style="border-color: var(--border-subtle);">
+          <h3 class="font-semibold">Подарить подарок (★ ${currentUser?.stars || 0})</h3>
+          <button onclick="closeModal()">✕</button>
+        </div>
+        <div class="p-4 grid grid-cols-3 gap-2.5">
+          ${GIFTS_CATALOG.map(g => `
+            <button onclick='sendGift(${JSON.stringify(g)})' class="p-3 rounded-2xl bg-white/5 hover:bg-white/10 flex flex-col items-center">
+              <span class="text-4xl">${g.emoji}</span>
+              <span class="text-xs mt-1">${g.name}</span>
+              <span class="text-xs text-amber-400 font-bold">★ ${g.stars}</span>
+            </button>
+          `).join('')}
+        </div>`);
+    }
+
+    function sendGift(gift) {
+      const chat = getActiveChat();
+      if (!chat) return;
+      socket.emit('send_gift', { chatId: chat.id, gift, note: 'С наилучшими пожеланиями!', anon: false });
+      closeModal();
+      if (typeof confetti === 'function') confetti({ particleCount: 60, spread: 60 });
+    }
+
+    function openCreateChannelModal() {
+      openModal(`
+        <div class="p-4 border-b flex justify-between" style="border-color: var(--border-subtle);"><h3 class="font-semibold">Создать канал</h3><button onclick="closeModal()">✕</button></div>
+        <div class="p-4 space-y-3">
+          <input id="ch-n" placeholder="Название канала" class="w-full px-3 py-2.5 rounded-xl text-sm outline-none" style="background:var(--bg-input)" />
+          <input id="ch-u" placeholder="@username" class="w-full px-3 py-2.5 rounded-xl text-sm outline-none" style="background:var(--bg-input)" />
+          <textarea id="ch-b" placeholder="Описание" class="w-full p-3 rounded-xl text-sm outline-none" style="background:var(--bg-input)"></textarea>
+          <button onclick="socket.emit('create_channel',{name:document.getElementById('ch-n').value,username:document.getElementById('ch-u').value,bio:document.getElementById('ch-b').value,avatar:'📢'});closeModal();" class="w-full py-2.5 rounded-xl bg-sky-500 text-white font-semibold">Создать</button>
+        </div>`);
+    }
+
+    function openPremiumModal() {
+      openModal(`
+        <div class="p-6 text-center text-white premium-gradient"><div class="text-5xl mb-2">⭐</div><h3 class="text-xl font-bold">PulseGram Premium</h3></div>
+        <div class="p-4 space-y-3 text-sm">
+          <p>Значок звезды ⭐ рядом с вашим именем, расширенные лимиты и поддержка проекта.</p>
+          <button onclick="socket.emit('toggle_premium');closeModal();" class="w-full py-3 rounded-xl font-bold text-white premium-gradient">${currentUser?.isPremium ? 'Отключить Premium' : 'Активировать Premium ⭐'}</button>
+        </div>`);
+    }
+
+    function openSettingsModal() {
+      openModal(`
+        <div class="p-4 border-b flex justify-between" style="border-color: var(--border-subtle);"><h3 class="font-semibold">Настройки</h3><button onclick="closeModal()">✕</button></div>
+        <div class="p-4 space-y-3 text-sm">
+          <input id="s-name" value="${escapeHtml(currentUser?.name)}" class="w-full px-3 py-2 rounded-xl outline-none" style="background:var(--bg-input)" />
+          <input id="s-bio" value="${escapeHtml(currentUser?.bio)}" class="w-full px-3 py-2 rounded-xl outline-none" style="background:var(--bg-input)" />
+          <div class="flex gap-2">
+            <button onclick="document.documentElement.setAttribute('data-theme','dark')" class="flex-1 py-2 rounded-xl border border-white/15">Тёмная</button>
+            <button onclick="document.documentElement.setAttribute('data-theme','light')" class="flex-1 py-2 rounded-xl border border-white/15">Светлая</button>
+          </div>
+          <button onclick="socket.emit('update_profile',{name:document.getElementById('s-name').value,bio:document.getElementById('s-bio').value});closeModal();showToast('Сохранено');" class="w-full py-2.5 rounded-xl bg-sky-500 text-white font-semibold">Сохранить</button>
+        </div>`);
+    }
+
+    function toggleInfoDrawer() {
+      const d = document.getElementById('info-drawer');
+      const chat = getActiveChat();
+      if (!chat) return;
+      d.classList.toggle('hidden');
+      d.classList.toggle('flex');
+      if (!d.classList.contains('hidden')) {
+        d.innerHTML = `
+          <div class="p-4 border-b flex justify-between" style="border-color:var(--border-subtle)"><b>Информация</b><button onclick="toggleInfoDrawer()">✕</button></div>
+          <div class="p-5 text-center space-y-2">
+            <div class="text-5xl">${chat.avatar}</div>
+            <div class="font-bold text-lg">${escapeHtml(chat.name)}</div>
+            <div class="text-xs text-sky-400">${escapeHtml(chat.username || '')}</div>
+            <div class="text-xs opacity-75">${escapeHtml(chat.bio || '')}</div>
+            <div class="pt-4 flex gap-2 justify-center">
+              <button onclick="socket.emit('chat_meta_action',{chatId:'${chat.id}',action:'pin'})" class="px-3 py-1.5 rounded-lg bg-white/10 text-xs">Закрепить</button>
+              <button onclick="socket.emit('chat_meta_action',{chatId:'${chat.id}',action:'archive'})" class="px-3 py-1.5 rounded-lg bg-white/10 text-xs">В архив</button>
+            </div>
+          </div>`;
+      }
+    }
+
+    function openModal(html) { document.getElementById('modal-box').innerHTML = html; document.getElementById('modal-backdrop').classList.remove('hidden'); lucide.createIcons(); }
+    function closeModal() { document.getElementById('modal-backdrop').classList.add('hidden'); }
+    function openNavDrawer() { document.getElementById('nav-drawer-backdrop').classList.remove('hidden'); document.getElementById('nav-drawer').classList.remove('-translate-x-full'); }
+    function closeNavDrawer() { document.getElementById('nav-drawer-backdrop').classList.add('hidden'); document.getElementById('nav-drawer').classList.add('-translate-x-full'); }
+
+    function updateSendBtn() {
+      const has = document.getElementById('message-input').value.trim().length > 0;
+      document.getElementById('btn-send').classList.toggle('hidden', !has);
+      document.getElementById('btn-voice').classList.toggle('hidden', has);
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      const msgIn = document.getElementById('message-input');
+      msgIn.oninput = () => {
+        updateSendBtn();
+        const chat = getActiveChat();
+        if (chat) socket.emit('typing', { chatId: chat.id });
+      };
+      msgIn.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendTextMessage(); } };
+
+      const searchIn = document.getElementById('search-input');
+      searchIn.oninput = () => {
+        const q = searchIn.value.trim();
+        if (!q) { document.getElementById('global-search-results').classList.add('hidden'); return; }
+        socket.emit('search_global', { query: q });
+      };
+
+      const saved = localStorage.getItem('pg_user');
+      if (saved) {
+        try { enterApp(JSON.parse(saved)); } catch (e) {}
+      }
+      lucide.createIcons();
+    });
+  </script>
+</body>
+</html>
